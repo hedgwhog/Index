@@ -8,16 +8,28 @@ Needs PHP 8.1+ with SQLite (`sudo apt install php-cli php-sqlite3`).
 
 **Locally**
 ```
-php setup.php (create your account)
 php -S localhost:8080
 ```
+Open the page and type `signup` to make an account.
 
 **On a server**
 ```
 sudo chown -R www-data:www-data /var/www/agenda/data
-cd /var/www/agenda && sudo -u www-data php setup.php
 ```
-Use HTTPS. Set your timezone in `lib.php`. Apache is covered by the included `.htaccess`; on nginx, deny `data/`, `lib.php` and `setup.php`.
+Use HTTPS. Set your timezone in `lib.php`. Apache is covered by the included `.htaccess`; on nginx, deny `data/` and `lib.php`.
+
+## Accounts
+
+Everyone has their own account and their own data. On the login screen:
+
+```
+hedgwhog@index:~$ login     log in
+hedgwhog@index:~$ signup    make an account (username, password, confirm password)
+```
+
+Reload the page to cancel a signup. Usernames are 3-30 characters (letters, numbers, `_ . -`), passwords at least 8. At most 5 new accounts per IP address per hour (`SIGNUP_LIMIT` in `lib.php`). Behind a reverse proxy, set `CLIENT_IP_HEADER` in `lib.php` so the limit sees the visitor's address and not the proxy's.
+
+Upgrading from the one-account version: the first time the page loads, everything already in the database is given to the existing account.
 
 ## Commands
 

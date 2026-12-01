@@ -11,6 +11,14 @@ const TODO_REPEATS = ['none', 'daily', 'weekly', 'monthly', 'yearly'];
 
 const MAX_TRAVEL_MINUTES = 12 * 60;
 
+// Signup
+const USERNAME_MIN = 3;
+const USERNAME_MAX = 30;
+const PASSWORD_MIN = 8;
+const SIGNUP_LIMIT = 5;        // new accounts per IP address ...
+const SIGNUP_WINDOW = 3600;    // ... within this many seconds
+const CLIENT_IP_HEADER = '';   // behind a reverse proxy set this, e.g. 'HTTP_X_REAL_IP'. Empty = REMOTE_ADDR
+
 if (PHP_SAPI !== 'cli') {
     session_set_cookie_params([
         'httponly' => true,
@@ -26,6 +34,17 @@ if (PHP_SAPI !== 'cli') {
 function logged_in(): bool
 {
     return !empty($_SESSION['user_id']);
+}
+
+function current_user_id(): int
+{
+    return (int)($_SESSION['user_id'] ?? 0);
+}
+
+function client_ip(): string
+{
+    $ip = CLIENT_IP_HEADER !== '' ? ($_SERVER[CLIENT_IP_HEADER] ?? '') : '';
+    return $ip !== '' ? $ip : ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
 }
 
 
@@ -57,14 +76,22 @@ function create_tables(PDO $pdo): void
             locked_until INTEGER NOT NULL DEFAULT 0,
             last_login TEXT
         );
+        CREATE TABLE IF NOT EXISTS signups (
+            id INTEGER PRIMARY KEY,
+            ip TEXT NOT NULL,
+            created INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS categories (
             id INTEGER PRIMARY KEY,
+            user_id INTEGER REFERENCES user(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
-            tag TEXT UNIQUE NOT NULL,
-            border TEXT NOT NULL
+            tag TEXT NOT NULL,
+            border TEXT NOT NULL,
+            UNIQUE (user_id, tag)
         );
         CREATE TABLE IF NOT EXISTS plans (
             id INTEGER PRIMARY KEY,
+            user_id INTEGER REFERENCES user(id) ON DELETE CASCADE,
             title TEXT NOT NULL,
             category_id INTEGER REFERENCES categories(id),
             location TEXT NOT NULL DEFAULT '',
@@ -90,6 +117,7 @@ function create_tables(PDO $pdo): void
         );
         CREATE TABLE IF NOT EXISTS todos (
             id INTEGER PRIMARY KEY,
+            user_id INTEGER REFERENCES user(id) ON DELETE CASCADE,
             title TEXT NOT NULL,
             deadline TEXT,
             notes TEXT NOT NULL DEFAULT '',
@@ -98,6 +126,7 @@ function create_tables(PDO $pdo): void
         );
         CREATE TABLE IF NOT EXISTS bucket (
             id INTEGER PRIMARY KEY,
+            user_id INTEGER REFERENCES user(id) ON DELETE CASCADE,
             title TEXT NOT NULL,
             notes TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'open',
@@ -144,6 +173,62 @@ function upgrade_old_database(PDO $pdo): void
             COMMIT;
         ");
     }
+
+    make_data_per_user($pdo);
+}
+
+// Older versions had one account and no owner on the data. Give all existing data to
+// that first account, and make category tags unique per account instead of globally.
+function make_data_per_user(PDO $pdo): void
+{
+    foreach (['categories', 'plans', 'todos', 'bucket'] as $table) {
+        if (!table_has_column($pdo, $table, 'user_id')) {
+            $pdo->exec("ALTER TABLE $table ADD COLUMN user_id INTEGER REFERENCES user(id) ON DELETE CASCADE");
+        }
+        $pdo->exec("UPDATE $table SET user_id = (SELECT MIN(id) FROM user) WHERE user_id IS NULL");
+    }
+
+    if (categories_tag_is_global($pdo)) {
+        // SQLite cannot drop a UNIQUE rule, so the table is rebuilt (foreign keys must be off for that)
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+        try {
+            $pdo->exec("
+                BEGIN;
+                CREATE TABLE categories_new (
+                    id INTEGER PRIMARY KEY,
+                    user_id INTEGER REFERENCES user(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    tag TEXT NOT NULL,
+                    border TEXT NOT NULL,
+                    UNIQUE (user_id, tag)
+                );
+                INSERT INTO categories_new (id, user_id, name, tag, border)
+                    SELECT id, user_id, name, tag, border FROM categories;
+                DROP TABLE categories;
+                ALTER TABLE categories_new RENAME TO categories;
+                COMMIT;
+            ");
+        } finally {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+
+    $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS user_name_nocase ON user (lower(username))');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS plans_user ON plans (user_id, date)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS todos_user ON todos (user_id)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS bucket_user ON bucket (user_id)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS signups_ip ON signups (ip, created)');
+}
+
+// true when "tag" alone is UNIQUE (the old layout)
+function categories_tag_is_global(PDO $pdo): bool
+{
+    foreach ($pdo->query('PRAGMA index_list(categories)')->fetchAll() as $index) {
+        if (!(int)$index['unique']) continue;
+        $columns = array_column($pdo->query('PRAGMA index_info(' . $pdo->quote($index['name']) . ')')->fetchAll(), 'name');
+        if ($columns === ['tag']) return true;
+    }
+    return false;
 }
 
 function table_columns(PDO $pdo, string $table): array

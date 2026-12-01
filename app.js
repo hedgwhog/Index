@@ -15,8 +15,10 @@ const state = {
   data: { categories: [], plans: [], exceptions: [], bucket: [], todos: [] },
   view: innerWidth < 600 ? 'd' : 'w',
   cursor: null,
-  mode: APP.loggedIn ? 'command' : 'username',
+  mode: APP.loggedIn ? 'command' : 'guest',
   loginUsername: '',
+  signupUsername: '',
+  signupPassword: '',
   history: [],
   historyIndex: 0,
   pendingConfirm: null,
@@ -29,7 +31,8 @@ const state = {
 };
 
 const IS_TOUCH_SCREEN = matchMedia('(pointer: coarse)').matches;
-const promptText = () => `${APP.username || 'you'}@index:~$`;
+const GUEST_NAME = 'hedgwhog';
+const promptText = () => `${APP.username || GUEST_NAME}@index:~$`;
 const isListView = () => state.view === 'bucket' || state.view === 'todo';
 
 const DAY_NAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -1533,6 +1536,7 @@ function planChips(repeatingOnly) {
 }
 
 function suggestionsFor(typedText) {
+  if (state.mode === 'guest') return [chip('login', 'login', { run: true }), chip('signup', 'signup', { run: true })];
   if (state.mode !== 'command') return [];
   if (state.pendingConfirm) return [chip('y', 'y', { run: true }), chip('n', 'n', { run: true })];
 
@@ -1736,9 +1740,11 @@ function refreshPrompt() {
   const typedText = ui.input.value;
   ui.promptLabel.textContent =
     state.mode === 'username' ? 'login:' :
-    state.mode === 'password' ? 'password:' :
+    state.mode === 'signup-name' ? 'username:' :
+    state.mode === 'password' || state.mode === 'signup-password' ? 'password:' :
+    state.mode === 'signup-confirm' ? 'confirm password:' :
     state.pendingConfirm ? '(y/n)' : promptText();
-  ui.input.type = state.mode === 'password' ? 'password' : 'text';
+  ui.input.type = ['password', 'signup-password', 'signup-confirm'].includes(state.mode) ? 'password' : 'text';
 
   const match = matchChips(typedText);
   if (!typedText && !state.pendingConfirm && !IS_TOUCH_SCREEN) match.chips = [];
@@ -1782,6 +1788,47 @@ async function submitInput() {
 }
 
 async function handleInput(typedText) {
+  if (state.mode === 'guest') {
+    const word = typedText.trim().toLowerCase();
+    if (!word) return refreshPrompt();
+    print(promptText() + ' ' + typedText.trim(), 'echo');
+    if (word === 'login') state.mode = 'username';
+    else if (word === 'signup') state.mode = 'signup-name';
+    else printError('unknown command "' + word + '". type login or signup');
+    return refreshPrompt();
+  }
+
+  if (state.mode === 'signup-name') {
+    if (!typedText.trim()) return refreshPrompt();
+    print('username: ' + typedText, 'echo');
+    state.signupUsername = typedText.trim();
+    state.mode = 'signup-password';
+    return refreshPrompt();
+  }
+
+  if (state.mode === 'signup-password') {
+    print('password:', 'echo');
+    state.signupPassword = typedText;
+    state.mode = 'signup-confirm';
+    return refreshPrompt();
+  }
+
+  if (state.mode === 'signup-confirm') {
+    print('confirm password:', 'echo');
+    const password = state.signupPassword;
+    state.signupPassword = '';
+    state.mode = 'guest';
+    refreshPrompt();
+    if (typedText !== password) return printError('passwords do not match, type signup to try again');
+    try {
+      await callServer('signup', { username: state.signupUsername, password, confirm: typedText });
+      location.reload();
+    } catch (error) {
+      printError(error.message + ', type signup to try again');
+    }
+    return;
+  }
+
   if (state.mode === 'username') {
     if (!typedText.trim()) return refreshPrompt();
     print('login: ' + typedText, 'echo');
@@ -1792,13 +1839,13 @@ async function handleInput(typedText) {
 
   if (state.mode === 'password') {
     print('password:', 'echo');
-    state.mode = 'username';
+    state.mode = 'guest';
     refreshPrompt();
     try {
       await callServer('login', { username: state.loginUsername, password: typedText });
       location.reload();
     } catch (error) {
-      printError(error.message);
+      printError(error.message + ', type login to try again');
     }
     return;
   }
@@ -2415,4 +2462,7 @@ addEventListener('resize', () => {
 if (APP.loggedIn) {
   print(`${APP.lastLogin ? `last login ${APP.lastLogin}. ` : ''}type help to see all commands`, 'dim');
   callServer('state').catch(error => printError(error.message));
+} else {
+  print('type login to log in.', 'dim');
+  print(`No account? do ${GUEST_NAME}@index:~$ signup to make your account.`, 'dim');
 }
