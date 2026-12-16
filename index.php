@@ -27,6 +27,7 @@ $config = [
   try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 'auto'; }
   catch { document.documentElement.dataset.theme = 'auto'; }
 </script>
+<?= headIcons() ?>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>

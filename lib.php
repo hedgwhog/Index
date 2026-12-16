@@ -15,9 +15,9 @@ const MAX_TRAVEL_MINUTES = 12 * 60;
 const USERNAME_MIN = 3;
 const USERNAME_MAX = 30;
 const PASSWORD_MIN = 8;
-const SIGNUP_LIMIT = 5;        // new accounts per IP address ...
-const SIGNUP_WINDOW = 3600;    // ... within this many seconds
-const CLIENT_IP_HEADER = '';   // behind a reverse proxy set this, e.g. 'HTTP_X_REAL_IP'. Empty = REMOTE_ADDR
+const SIGNUP_LIMIT = 5;
+const SIGNUP_WINDOW = 3600;
+const CLIENT_IP_HEADER = '';
 
 if (PHP_SAPI !== 'cli') {
     session_set_cookie_params([
@@ -45,6 +45,35 @@ function client_ip(): string
 {
     $ip = CLIENT_IP_HEADER !== '' ? ($_SERVER[CLIENT_IP_HEADER] ?? '') : '';
     return $ip !== '' ? $ip : ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+}
+
+
+// icons
+function headIcons(): string
+{
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+    $folder = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+    $site = ($https ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $folder;
+    $site = htmlspecialchars($site, ENT_QUOTES);
+
+    return <<<HTML
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{$site}/">
+<meta property="og:title" content="Index">
+<meta property="og:description" content="A terminal style planner">
+<meta property="og:image" content="{$site}/icons/share.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Index icon">
+<meta name="twitter:card" content="summary_large_image">
+
+HTML;
 }
 
 
@@ -177,8 +206,6 @@ function upgrade_old_database(PDO $pdo): void
     make_data_per_user($pdo);
 }
 
-// Older versions had one account and no owner on the data. Give all existing data to
-// that first account, and make category tags unique per account instead of globally.
 function make_data_per_user(PDO $pdo): void
 {
     foreach (['categories', 'plans', 'todos', 'bucket'] as $table) {
@@ -189,7 +216,6 @@ function make_data_per_user(PDO $pdo): void
     }
 
     if (categories_tag_is_global($pdo)) {
-        // SQLite cannot drop a UNIQUE rule, so the table is rebuilt (foreign keys must be off for that)
         $pdo->exec('PRAGMA foreign_keys = OFF');
         try {
             $pdo->exec("
