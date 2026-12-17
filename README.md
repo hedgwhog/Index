@@ -97,3 +97,6 @@ add Birthday Sam 05-03 all day every year
 - `all day`: no time; with two dates it covers every day in between. Shown under the day headers.
 - `edit 12` (or double-click a plan) puts the whole plan in the prompt. What you remove from that line is removed.
 - one line in the agenda is 5 minutes; clicking an empty spot starts an `add` at that time.
+
+
+Logo made by: Neekey
